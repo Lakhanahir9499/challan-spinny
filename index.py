@@ -1,31 +1,22 @@
 import json, os, re
-from urllib.parse import parse_qs, urlencode
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
+from flask import Flask, request, jsonify
 
+app = Flask(__name__)
 URL = "https://api.spinny.com/v3/api/challan/pending/"
 
 
-def respond(start_response, code, data):
-    body = json.dumps(data).encode()
-    start_response(f"{code} OK", [
-        ("Content-Type", "application/json"),
-        ("Access-Control-Allow-Origin", "*"),
-        ("Content-Length", str(len(body))),
-    ])
-    return [body]
-
-
-def app(environ, start_response):
-    q = parse_qs(environ.get("QUERY_STRING", ""))
-
+@app.route("/")
+def challan():
     key = os.environ.get("API_KEY")
-    if key and q.get("key", [""])[0] != key:
-        return respond(start_response, 401, {"error": "invalid key"})
+    if key and request.args.get("key", "") != key:
+        return jsonify(error="invalid key"), 401
 
-    reg = q.get("reg_no", [""])[0].upper().strip()
+    reg = request.args.get("reg_no", "").upper().strip()
     if not re.fullmatch(r"[A-Z]{2}\d{1,2}[A-Z]{0,3}\d{1,4}", reg):
-        return respond(start_response, 400, {"error": "invalid reg_no"})
+        return jsonify(error="invalid reg_no"), 400
 
     headers = {
         "User-Agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Mobile Safari/537.36",
@@ -44,12 +35,12 @@ def app(environ, start_response):
             raw, status = r.read(), r.status
     except HTTPError as e:
         if e.code in (401, 403):
-            return respond(start_response, 502, {"error": "session expired, update SPINNY_COOKIE"})
+            return jsonify(error="session expired, update SPINNY_COOKIE"), 502
         raw, status = e.read(), e.code
     except (URLError, TimeoutError) as e:
-        return respond(start_response, 504, {"error": "upstream failed", "detail": str(e)})
+        return jsonify(error="upstream failed", detail=str(e)), 504
 
     try:
-        return respond(start_response, status, json.loads(raw))
+        return jsonify(json.loads(raw)), status
     except ValueError:
-        return respond(start_response, 502, {"error": "non-json response", "status": status})
+        return jsonify(error="non-json response", status=status), 502
